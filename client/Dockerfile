@@ -1,4 +1,4 @@
-FROM node:20 AS builder
+FROM node:24 AS builder
 WORKDIR /app
 
 ARG REACT_APP_BACKEND_URL=http://localhost:8001
@@ -15,7 +15,7 @@ RUN pnpm build
 
 
 
-FROM node:20-alpine AS runner
+FROM node:24-alpine AS runner
 WORKDIR /app
 
 RUN npm install -g serve
