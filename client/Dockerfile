@@ -16,6 +16,10 @@ RUN pnpm build
 
 
 FROM node:24-alpine AS runner
+
+# Pick up OS security fixes newer than the base image (the image is rebuilt weekly).
+RUN apk upgrade --no-cache
+
 WORKDIR /app
 
 RUN npm install -g serve
