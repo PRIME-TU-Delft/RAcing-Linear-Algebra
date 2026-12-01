@@ -27,4 +27,7 @@ RUN npm install -g serve
 COPY --from=builder --chown=node:node /app/build ./build
 
 EXPOSE 3000
+
+# Run as the unprivileged user from the node base image, not root.
+USER node
 CMD ["serve", "-s", "build"]

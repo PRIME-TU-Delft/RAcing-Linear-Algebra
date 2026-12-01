@@ -14,4 +14,7 @@ COPY . .
 RUN pnpm build
 
 EXPOSE 5000
+
+# Run as the unprivileged user from the node base image, not root.
+USER node
 CMD ["node", "dist/index.js"]
