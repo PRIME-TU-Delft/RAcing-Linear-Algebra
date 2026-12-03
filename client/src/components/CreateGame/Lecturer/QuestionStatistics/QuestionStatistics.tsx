@@ -30,11 +30,13 @@ interface Props {
 
 function QuestionStatistics(props: Props) {
   const [statistics, setStatistics] = useState<Statistic[]>([]);
+  const [statisticsReceived, setStatisticsReceived] = useState<boolean>(false);
 
   useEffect(() => {
     socket.on("statistics", (data: string) => {
       const parsedStatistics: Statistic[] = JSON.parse(data);
       setStatistics(parsedStatistics);
+      setStatisticsReceived(true);
     });
     // Request the statistics only after the listener is registered, so the response is not missed
     socket.emit("getLecturerStatistics");
@@ -59,7 +61,13 @@ function QuestionStatistics(props: Props) {
             Continue
         </div>
       </div>
-      
+
+      {statisticsReceived && statistics.length === 0 && (
+        <Typography variant="h6" component="div" sx={{ textAlign: "center", mt: 4 }}>
+          No questions were attempted this round.
+        </Typography>
+      )}
+
       {statistics.map((stat, index) => (
         <div key={stat.question._id} className="question-statistics-item">
             <Accordion sx={{ mb: 1, boxShadow: 2 }}>

@@ -34,6 +34,9 @@ export class Game {
     numberOfPlayersAtStart: number // Number of players at the start of the game
     allowIndividualPlacements: boolean // Whether individual placements are allowed
     university: University // Which university created this game, determines which scores it is compared against
+    // Per-question statistics of the current round for the lecturer, keyed by exercise _id.
+    // Kept separate from user.questions, which is trimmed and reset during a round to decide which questions to serve.
+    questionStatistics: Map<string, Statistic>
 
     /**
      * Constructor for a game object,
@@ -58,6 +61,7 @@ export class Game {
         this.incorrect = 0
         this.allowIndividualPlacements = allowIndividualPlacements
         this.university = university
+        this.questionStatistics = new Map()
     }
 
     /**
@@ -251,7 +255,37 @@ export class Game {
 
     initializeUserAttempts(exericse: IExerciseWithPopulatedVariants, user: User) {
         user.currentQuestion = exericse
+        user.currentQuestionResolved = false
         user.questions = user.questions.set(exericse, { attempts: 0, correct: 0 })
+    }
+
+    /**
+     * Gets (creating it if needed) the statistic of a question for the current round
+     * @param question the question
+     * @returns the statistic object of this question
+     */
+    private getQuestionStatistic(question: IExerciseWithPopulatedVariants): Statistic {
+        // Questions are plain objects (not mongoose documents), so the .id virtual is not available
+        const key = String(question._id ?? question.exerciseId)
+        let statistic = this.questionStatistics.get(key)
+        if (statistic === undefined) {
+            statistic = new Statistic(question, question.difficulty, 0, 0)
+            this.questionStatistics.set(key, statistic)
+        }
+        return statistic
+    }
+
+    /**
+     * Records a single wrong attempt on the user's current question.
+     * The client reports every wrong attempt inside the Grasple exercise this way, including the last one.
+     * @param userId the user that made the attempt
+     */
+    recordWrongAttempt(userId: string): void {
+        const user = this.users.get(userId)
+        if (user === undefined) throw Error("This user is not in this game")
+        if (user.currentQuestion === undefined || user.currentQuestionResolved) return
+
+        this.getQuestionStatistic(user.currentQuestion).incorrectlyAnswered++
     }
 
     hasUserJoinedLate(userId: string): boolean {
@@ -275,10 +309,17 @@ export class Game {
         const usedAttempts = user.questions.get(question)?.attempts ?? 0
         let score = 0
 
+        // The question is resolved now. Its wrong attempts were already recorded through recordWrongAttempt,
+        // so only a solve still has to be counted (once, even if the client reports it twice)
+        if (question !== undefined && !user.currentQuestionResolved && answeredCorrectly)
+            this.getQuestionStatistic(question).correctlyAnswered++
+        user.currentQuestionResolved = true
+
         //Case of incorrect answer
         if (!answeredCorrectly) {
             user.attempts--
-            if (user.attempts === 0) this.incorrect++
+            // The client only reports an incorrect answer once all attempts on the question are used up
+            this.incorrect++
             user.resetUserStreak(questionDifficulty)
             //Increases the amount of attempts used for this question
             user.questions = user.questions.set(question, {
@@ -424,40 +465,21 @@ export class Game {
     }
 
     /**
-     * Computes the statistics for an entire round
-     * This includes adding up all the incorrectly and correctly given answers for a question
-     * All the parameterized questions are added up together and displayed with any 1 of the variants
-     * So then we store the question and answer of 1 random variant with the difficulty and all the stats and return it
-     * @returns the statistics for the game
+     * Gets the statistics of the current round for the lecturer:
+     * per question, how many players solved it (correctlyAnswered) and how many wrong attempts were made (incorrectlyAnswered).
+     * Questions that were handed out but never attempted are left out.
+     * @returns the statistics, the questions with the most wrong attempts first, then the lowest accuracy first
      */
-    calculateStatistics() {
-        //The value of the map [Question, Answer, Difficulty, Answered, Attempts]
-        const res: Map<string, Statistic> = new Map()
+    calculateStatistics(): Statistic[] {
+        const accuracy = (s: Statistic) => s.correctlyAnswered / (s.correctlyAnswered + s.incorrectlyAnswered)
 
-        const users = Array.from(this.users.values())
-        for (const user of users) {
-            const entries = Array.from(user.questions.entries())
-            for (const entry of entries) {
-                const question = entry[0]
-                const attempts: number = entry[1].attempts
-                const correct: number = entry[1].correct
-                //Questions are plain objects (not mongoose documents), so the .id virtual is not available
-                const questionKey = question._id.toString()
-                const currentAnswered = res.get(questionKey)?.correctlyAnswered ?? 0
-                const currentAttempts = res.get(questionKey)?.incorrectlyAnswered ?? 0
-                res.set(
-                    questionKey,
-                    new Statistic(
-                        question,
-                        question.difficulty,
-                        currentAnswered + correct,
-                        currentAttempts + attempts
-                    )
-                )
-            }
-        }
-
-        return Array.from(res.values())
+        return Array.from(this.questionStatistics.values())
+            .filter((s) => s.correctlyAnswered + s.incorrectlyAnswered > 0)
+            .sort((a, b) =>
+                b.incorrectlyAnswered - a.incorrectlyAnswered
+                || accuracy(a) - accuracy(b)
+                || String(a.question.name).localeCompare(String(b.question.name))
+            )
     }
 
     /**
