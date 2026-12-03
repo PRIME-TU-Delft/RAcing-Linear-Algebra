@@ -1,4 +1,4 @@
-FROM node:20 AS builder
+FROM node:24 AS builder
 WORKDIR /app
 
 ARG REACT_APP_BACKEND_URL=http://localhost:8001
@@ -15,7 +15,11 @@ RUN pnpm build
 
 
 
-FROM node:20-alpine AS runner
+FROM node:24-alpine AS runner
+
+# Pick up OS security fixes newer than the base image (the image is rebuilt weekly).
+RUN apk upgrade --no-cache
+
 WORKDIR /app
 
 RUN npm install -g serve
@@ -23,4 +27,7 @@ RUN npm install -g serve
 COPY --from=builder --chown=node:node /app/build ./build
 
 EXPOSE 3000
+
+# Run as the unprivileged user from the node base image, not root.
+USER node
 CMD ["serve", "-s", "build"]

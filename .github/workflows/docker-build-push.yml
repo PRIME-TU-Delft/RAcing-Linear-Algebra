@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # Weekly rebuild, so the images get Node and OS security fixes even without new commits.
+  # Note: GitHub disables scheduled workflows in a public repo after 60 days without commits.
+  schedule:
+    - cron: '0 4 * * 1'
 
 jobs:
   docker:
