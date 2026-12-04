@@ -4,24 +4,22 @@ import GhostVehicle from "./GhostVehicle/GhostVehicle"
 import { RaceDataContext } from "../../../contexts/RaceDataContext"
 import { ScoreContext } from "../../../contexts/ScoreContext"
 import { TimeContext } from "../../../contexts/TimeContext"
+import { RaceStandings } from "../RaceMotion/Standings"
 
 interface Props {
     path: string // svg path for the ghosts to take
     keepClosed: boolean
-    onGhostScoreUpdate: (newScore: number, ghostIndex: number) => void  // update function for race score
+    standings: RaceStandings    // current positions and laps of the teams in the race
+    scoreAt: (ghostKey: number, now: number) => number  // displayed score of a ghost over time
 }
+
+const UNRANKED_GHOST = { position: -1, lapsCompleted: 0, isOpen: false }
 
 function Ghosts(props: Props) {
     const raceData = useContext(RaceDataContext)
     const scores = useContext(ScoreContext)
     const usedTime = useContext(TimeContext)
     const [showTeamNames, setShowTeamNames] = useState<boolean>(false)  // boolean to indicate whether the ghost team names should be shown in favor of the position for a brief period of time
-    const [startShowingGhosts, setStartShowingGhosts] = useState<boolean>(false)    // boolean to begin showing ghosts after the first one moves
-    
-    const ghostScoreUpdateHandler = (newScore: number, ghostIndex: number) => {
-        if (!startShowingGhosts) setStartShowingGhosts(curr => true)
-        props.onGhostScoreUpdate(newScore, ghostIndex)
-    }
 
     useEffect(() => {
         // Check whether all data required has been loaded, to prevent errors
@@ -40,13 +38,14 @@ function Ghosts(props: Props) {
                 <GhostVehicle
                     key={index}
                     ghost={ghost}
+                    standing={props.standings.ghosts[ghost.key] ?? UNRANKED_GHOST}
+                    scoreAt={(now) => props.scoreAt(ghost.key, now)}
                     path={props.path}
                     showTeamNames={showTeamNames}
                     totalPoints={scores.totalPoints}
-                    startShowingGhosts={startShowingGhosts}
+                    startShowingGhosts={props.standings.ghostsMoving}
                     theme={raceData.theme}
-                    keepClosed={props.keepClosed}
-                    onGhostScoreUpdate={(newScore, ghostKey) => ghostScoreUpdateHandler(newScore, ghostKey)}/>
+                    keepClosed={props.keepClosed}/>
             ))}
         </div>
     )

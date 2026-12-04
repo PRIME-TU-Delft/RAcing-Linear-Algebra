@@ -29,11 +29,7 @@ const dummyTeam: Ghost = {
     timeScores: [],
     checkpoints: [],
     study: "CSE",
-    accuracy: 100,
-    lapsCompleted: 0,
-    racePosition: 0,
-    isOpen: false,
-    animationStatus: { pathProgress: 0, updateAnimation: false, timeScoreIndex: 0 }
+    accuracy: 100
 }
 
 const dummyTeams: Ghost[] = Array.from({ length: 18 }, () => ({ ...dummyTeam }))

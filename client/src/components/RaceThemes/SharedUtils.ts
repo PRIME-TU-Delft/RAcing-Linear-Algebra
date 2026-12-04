@@ -13,12 +13,6 @@ class Point {
     }
 }
 
-interface AnimationStatus {
-    pathProgress: number,
-    updateAnimation: boolean, 
-    timeScoreIndex: number 
-}
-
 interface RaceObject {
     isGhost: boolean,
     ghostKey?: number,
@@ -33,10 +27,6 @@ interface Ghost {
     checkpoints: number[]
     study: string
     accuracy: number
-    lapsCompleted: number,
-    racePosition: number,
-    isOpen: boolean,
-    animationStatus: AnimationStatus
 }
 
 interface RacePathObject {

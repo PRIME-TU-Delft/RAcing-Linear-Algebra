@@ -1,16 +1,17 @@
-import { clamp, motion, useAnimationControls } from "framer-motion";
-import React, { useContext, useEffect, useRef, useState } from "react";
+import { motion } from "framer-motion";
+import React, { useContext, useEffect, useState } from "react";
 import VehicleImage from "../../VehicleImage/VehicleImage";
 import { formatRacePositionText, getColorForRaceLap, getZIndexValues } from "../../RaceService";
 import { RacePathContext } from "../../../../contexts/RacePathContext";
 import { RaceDataContext } from "../../../../contexts/RaceDataContext";
 import { ScoreContext } from "../../../../contexts/ScoreContext";
-import zIndex from "@mui/material/styles/zIndex";
 import { getRacePathSizeAndOffsetMargins } from "../../../Game/GameService";
+import { ScoreAtTime, useTrackOffset } from "../../RaceMotion/useTrackOffset";
 
 interface Props {
     racePosition: number
-    progressPercent: number
+    lapsCompleted: number
+    scoreAt: ScoreAtTime    // displayed score of the playing team over time
     path: string
     isOnMinimap: boolean
 }
@@ -18,10 +19,7 @@ interface Props {
 function MainVehicle(props: Props) {
     const raceData = useContext(RaceDataContext)
     const scores = useContext(ScoreContext)
-    // Refs instead of state, so that updates arriving during an animation see the values immediately
-    const currentProgress = useRef(0)       // progress the vehicle is heading to within the current lap
-    const latestProgress = useRef(0)        // most recently received progress value
-    const isCompletingLap = useRef(false)   // whether the lap completion animation is playing
+    const offsetDistance = useTrackOffset(props.scoreAt, scores.totalPoints)
 
     const [dimensions, setDimensions] = useState({
     width: window.innerWidth,
@@ -56,48 +54,6 @@ function MainVehicle(props: Props) {
         setRacePathSizing(getRacePathSizeAndOffsetMargins(dimensions.width, dimensions.height));
     }, [dimensions]);
     
-    const getNumberOfRaceLapsCompleted = (totalPoints: number, currentPoints: number) => {
-        return Math.floor(currentPoints / totalPoints)
-    }
-    const animationControls = useAnimationControls()
-
-    useEffect(() => {
-        playAnimation()
-    }, [props.progressPercent])
-
-    const playAnimation = async () => {
-        latestProgress.current = props.progressPercent
-
-        // A lap completion animation is already playing, it continues to the latest progress value once it is done.
-        // Starting another animation now would interrupt it and could move the vehicle backwards
-        if (isCompletingLap.current) return
-
-        // Since the team can't move backwards, if the new progress value is smaller than the old, it means we are in a new race lap
-        if (props.progressPercent < currentProgress.current) {
-            isCompletingLap.current = true
-            await animationControls.start({   // First, complete the lap
-                offsetDistance: "100%",
-                transition: { duration: 1.5 }
-            })
-            animationControls.set({   // Then, reset the progress to 0 so it doesn't travel from 100 backwards
-                offsetDistance: "0%"
-            })
-            isCompletingLap.current = false
-            currentProgress.current = latestProgress.current
-            animationControls.start({   // Finally, play the animation leading to the latest progress value
-                offsetDistance: (latestProgress.current * 100).toString() + "%",
-                transition: { duration: 1, delay: 0.5 }
-            })
-        }
-        else {
-            currentProgress.current = props.progressPercent
-            animationControls.start({   // Else, just update the progress normally
-                offsetDistance: (props.progressPercent * 100).toString() + "%",
-                transition: { duration: 1.5 }
-            })
-        }
-    }
-
     return(
         <div>
             {/* Displays the main vehicle, representing the team currently playing */}
@@ -106,20 +62,14 @@ function MainVehicle(props: Props) {
                 className="main-vehicle"
                 style={{ 
                     offsetPath: `path("${props.path}")`,
+                    offsetDistance: offsetDistance,
                     zIndex: 999999
-                }}
-                initial={{ offsetDistance: "0%"}}
-                animate={animationControls}
-                transition={{
-                    ease: "easeInOut",
-                    duration: 2,
-                    stiffness: 100,
                 }}
             >
                 <div className={props.isOnMinimap ? "minimap-main-vehicle-text" : "main-vehicle-position-number main-vehicle-text"} style={{zIndex: getZIndexValues().mainVehicle + 20}}>{formatRacePositionText(props.racePosition + 1)}</div>
                 <div className={props.isOnMinimap ? "minimap-vehicle-image-container rounded-circle" : "vehicle-image-container rounded-circle"} style={
                     { 
-                        borderColor: getColorForRaceLap(getNumberOfRaceLapsCompleted(scores.totalPoints, scores.currentPoints)),
+                        borderColor: getColorForRaceLap(props.lapsCompleted),
                     }}>
                     <VehicleImage 
                         theme={raceData.theme} 
@@ -142,14 +92,8 @@ function MainVehicle(props: Props) {
                         className="main-vehicle"
                         style={{ 
                             offsetPath: `path("${props.path}")`,
+                            offsetDistance: offsetDistance,
                             zIndex: 999999
-                        }}
-                        initial={{ offsetDistance: "0%"}}
-                        animate={animationControls}
-                        transition={{
-                            ease: "easeInOut",
-                            duration: 2,
-                            stiffness: 100,
                         }}
                     >
                         <div className={props.isOnMinimap ? "minimap-main-vehicle-text" : "main-vehicle-position-number main-vehicle-text"} style={
@@ -162,7 +106,7 @@ function MainVehicle(props: Props) {
                             }}>{formatRacePositionText(props.racePosition + 1)}</div>
                         <div className={props.isOnMinimap ? "minimap-vehicle-image-container rounded-circle" : "vehicle-image-container rounded-circle"} style={
                             { 
-                                borderColor: getColorForRaceLap(getNumberOfRaceLapsCompleted(scores.totalPoints, scores.currentPoints)),
+                                borderColor: getColorForRaceLap(props.lapsCompleted),
                                 width: `calc(${DESIRED_SIZE} * ${scaleX})`,
                                 height: `calc(${DESIRED_SIZE} * ${scaleY})`,
 
@@ -205,14 +149,8 @@ function MainVehicle(props: Props) {
                         className="main-vehicle"
                         style={{ 
                             offsetPath: `path("${props.path}")`,
+                            offsetDistance: offsetDistance,
                             zIndex: 999999
-                        }}
-                        initial={{ offsetDistance: "0%"}}
-                        animate={animationControls}
-                        transition={{
-                            ease: "easeInOut",
-                            duration: 2,
-                            stiffness: 100,
                         }}
                     >
                         <div className={props.isOnMinimap ? "minimap-main-vehicle-text" : "main-vehicle-position-number main-vehicle-text"} style={
@@ -225,7 +163,7 @@ function MainVehicle(props: Props) {
                             }}>{formatRacePositionText(props.racePosition + 1)}</div>
                         <div className={props.isOnMinimap ? "minimap-vehicle-image-container rounded-circle" : "vehicle-image-container rounded-circle"} style={
                             { 
-                                borderColor: getColorForRaceLap(getNumberOfRaceLapsCompleted(scores.totalPoints, scores.currentPoints)),
+                                borderColor: getColorForRaceLap(props.lapsCompleted),
                                 width: `calc(${desiredMinimapSize} * ${scaleX})`,
                                 height: `calc(${desiredMinimapSize} * ${scaleY})`,
                                 offsetAnchor: 'center center',
