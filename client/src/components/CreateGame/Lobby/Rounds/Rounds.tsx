@@ -208,13 +208,20 @@ function Rounds(props: Props) {
     }
 
     const handleAcceptRoundDuration = (value: dayjs.Dayjs | null, index: number) => {
-        if (value) {
-            const minutes = value.minute()
-            const seconds = value.second() > 0 ? 30 : value.second()
+        if (!value || !value.isValid()) return
 
-            selectedRounds[index].roundDuration = minutes * 60 + seconds
-        }
-    }   
+        const minutes = value.minute()
+        const seconds = value.second() > 0 ? 30 : 0
+        const newDuration = minutes * 60 + seconds
+        if (selectedRounds[index]?.roundDuration === newDuration) return
+
+        // Update immutably and notify the parent, otherwise the lobby keeps sending the default duration
+        const newSelectedRounds = selectedRounds.map((round, i) =>
+            i === index ? { ...round, roundDuration: newDuration } : round
+        )
+        setSelectedRounds(newSelectedRounds)
+        props.onRoundSelected(getPropStartRounds(newSelectedRounds))
+    }
 
     let currentSubject = "";
 

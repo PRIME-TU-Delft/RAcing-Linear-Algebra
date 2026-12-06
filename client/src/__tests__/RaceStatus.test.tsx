@@ -92,8 +92,13 @@ describe("Race status", () => {
         const race = startRace()
         expect(offsetOf("ghost0")).toBe(0)
 
-        const offsets: number[] = []
-        for (let i = 0; i < 8; i++) {
+        // It leaves the start right away, at the speed of its first stretch (60 of 200 points by 20 s: 1.5% per second)
+        race.wait(1)
+        expect(offsetOf("ghost0")).toBeGreaterThan(0.8 * 1.5)
+
+        race.wait(1.5)
+        const offsets: number[] = [offsetOf("ghost0")]
+        for (let i = 1; i < 8; i++) {
             race.wait(2.5)
             offsets.push(offsetOf("ghost0"))
         }
@@ -102,8 +107,9 @@ describe("Race status", () => {
         expect(offsets[0]).toBeGreaterThan(0)
         // and it keeps moving forward
         offsets.slice(1).forEach((offset, i) => expect(offset).toBeGreaterThan(offsets[i]))
-        // reaching its time score exactly at the time point (60 of 200 points at 20 s)
-        expect(offsets[7]).toBeCloseTo(30, 5)
+        // reaching its time score at the time point (60 of 200 points at 20 s), give or take the gradual speed change
+        // from 3 to 4 points per second there (at most a quarter of a second's worth: 0.25 points)
+        expect(Math.abs(offsets[7] - 30)).toBeLessThanOrEqual((0.25 / LAP_POINTS) * 100)
     })
 
     test("the playing team glides to its new score instead of jumping", () => {
