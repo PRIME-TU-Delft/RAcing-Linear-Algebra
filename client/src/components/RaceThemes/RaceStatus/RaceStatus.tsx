@@ -1,16 +1,16 @@
-import React, { useContext, useEffect, useState } from "react";
+import React, { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import "./RaceStatus.css"
 import { RaceDataContext } from "../../../contexts/RaceDataContext";
 import { ScoreContext } from "../../../contexts/ScoreContext";
-import { Checkpoint, RaceObject } from "../SharedUtils";
-import { currentGhostIsOpen } from "../Ghosts/GhostService";
-import { formatRacePositionText, getColorForRaceLap, getNewTimeScoreIndex, getZIndexValues } from "../RaceService";
+import { Checkpoint } from "../SharedUtils";
 import Ghosts from "../Ghosts/Ghosts";
-import VehicleImage from "../VehicleImage/VehicleImage";
-import { motion } from "framer-motion";
 import { RacePathContext } from "../../../contexts/RacePathContext";
 import MainVehicle from "./MainVehicle/MainVehicle";
 import { TimeContext } from "../../../contexts/TimeContext";
+import { RaceClock, nowSeconds } from "../RaceMotion/RaceClock";
+import { ScoreGlide } from "../RaceMotion/ScoreGlide";
+import { GhostTrajectory, createGhostTrajectory } from "../RaceMotion/GhostTrajectory";
+import { RaceStandings, computeStandings, sameStandings } from "../RaceMotion/Standings";
 
 interface Props {
     keepClosed: boolean
@@ -18,67 +18,69 @@ interface Props {
     onCheckpointPassed?: (checkpoint: Checkpoint) => void
 }
 
+const STANDINGS_UPDATE_INTERVAL_MS = 250   // how often race positions and laps are recomputed from the displayed scores
+const MAX_LAPS_PER_SECOND = 0.25            // speed limit of the playing team's vehicle for large score jumps
+
 function RaceStatus(props: Props) {
     const raceData = useContext(RaceDataContext)
     const scores = useContext(ScoreContext)
     const racePath = useContext(RacePathContext)
     const remainingTime = useContext(TimeContext)
 
-    const [progressPercent, setProgressPercent] = useState(0) // percent of team progress, initialized at 0%
-    const [mainVehiclePosition, setMainVehiclePosition] = useState(0) // position of the team
-    const [racingTeamStats, setRacingTeamStats] = useState<RaceObject[]>([])
-    const [sortedRacingTeamStats, setSortedRacingTeamStats] = useState<RaceObject[]>([])
-    const [lastCheckpointPassed, setLastCheckpointPassed] = useState<Checkpoint | null>(null)
-    const [lastKnownProgress, setLastKnownProgress] = useState(0)
-
-    useEffect(() => {
-        const newRacingTeams: RaceObject[] = []
-
-        // Adding the main train
-        newRacingTeams.push({
-            isGhost: false,
-            score: scores.currentPoints
-        })
-
-        // Adding the ghost teams
-        for (const ghost of raceData.ghostTeams) {
-            const currentTimeScoreIndex = getNewTimeScoreIndex(0, ghost.timeScores, remainingTime > 0 ? props.roundDuration - remainingTime : 0)
-            const previousIndex = Math.max(currentTimeScoreIndex - 1, 0)
-            newRacingTeams.push({
-                isGhost: true,
-                ghostKey: ghost.key,
-                score: ghost.timeScores[previousIndex].score ? ghost.timeScores[previousIndex].score : 0
-            })
-        }
-        const newOrderOfTeams = [...newRacingTeams]
-        newOrderOfTeams.sort((x, y) => x.score > y.score ? -1 : x.score < y.score ? 1 : 0)
-        setRacingTeamStats(curr => [...newRacingTeams])
-        setSortedRacingTeamStats(curr => [...newOrderOfTeams])
+    // The race motion model: everything displayed on the track is a function of time derived from these
+    const [clock] = useState(() => new RaceClock())   // continuous elapsed race time, for the ghosts
+    const [glide] = useState(() => {                  // smooth movement of the playing team towards its score
+        const scoreGlide = new ScoreGlide()
+        scoreGlide.jumpTo(scores.currentPoints, nowSeconds())   // joining mid-race shows the current score right away
+        return scoreGlide
+    })
+    const ghostTrajectories = useMemo(() => {
+        const trajectories = new Map<number, GhostTrajectory>()
+        raceData.ghostTeams.forEach(ghost => trajectories.set(ghost.key, createGhostTrajectory(ghost.timeScores)))
+        return trajectories
     }, [raceData.ghostTeams])
 
-    useEffect(() => {
-        const newOrderOfTeams = [...racingTeamStats]
-        newOrderOfTeams.sort((x, y) => x.score > y.score ? -1 : x.score < y.score ? 1 : 0)
-        setSortedRacingTeamStats(curr => [...newOrderOfTeams])
+    const mainScoreAt = useCallback((now: number) => glide.positionAt(now), [glide])
+    const ghostScoreAt = useCallback(
+        (ghostKey: number, now: number) => ghostTrajectories.get(ghostKey)?.scoreAt(clock.elapsedAt(now)) ?? 0,
+        [ghostTrajectories, clock]
+    )
 
-    }, [racingTeamStats])
+    const getStandings = useCallback((): RaceStandings => {
+        const now = nowSeconds()
+        const ghostScores = raceData.ghostTeams.map(ghost => ({ key: ghost.key, score: ghostScoreAt(ghost.key, now) }))
+        return computeStandings(mainScoreAt(now), ghostScores, scores.totalPoints)
+    }, [raceData.ghostTeams, ghostScoreAt, mainScoreAt, scores.totalPoints])
+
+    const [standings, setStandings] = useState<RaceStandings>(getStandings)
+    const [lastKnownProgress, setLastKnownProgress] = useState(0)
+
+    // Keep the clock in step with the game timer, and let the playing team know when it has to have arrived
+    useEffect(() => {
+        const now = nowSeconds()
+        clock.sync(remainingTime, props.roundDuration, now)
+        glide.setRoundEnd(clock.roundEnd(), now)
+    }, [remainingTime, props.roundDuration, clock, glide])
 
     useEffect(() => {
-        const newMainTeamPosition = getRacePosition()
-        raceData.ghostTeams.forEach(ghost => {
-            const position = getRacePosition(ghost.key)
-            ghost.racePosition = position
-            ghost.isOpen = currentGhostIsOpen(position, newMainTeamPosition)
-        })
-        setMainVehiclePosition(curr => newMainTeamPosition)
-    }, [sortedRacingTeamStats])
+        glide.setMaxSpeed(MAX_LAPS_PER_SECOND * scores.totalPoints)
+    }, [scores.totalPoints, glide])
 
-    // Updates progress percent when points increase
+    // New points start (or speed up) the playing team's movement towards its score
     useEffect(() => {
-        const newPercentage = (scores.currentPoints % scores.totalPoints) / scores.totalPoints
-        setProgressPercent((current) => newPercentage)
-        updateRacingStats(scores.currentPoints)
-    }, [scores.currentPoints])
+        glide.setTarget(scores.currentPoints, nowSeconds())
+    }, [scores.currentPoints, glide])
+
+    // Positions in the race follow the displayed scores, so they are recomputed regularly while the vehicles move
+    useEffect(() => {
+        const updateStandings = () => {
+            const next = getStandings()
+            setStandings(current => sameStandings(current, next) ? current : next)
+        }
+        updateStandings()
+        const interval = setInterval(updateStandings, STANDINGS_UPDATE_INTERVAL_MS)
+        return () => clearInterval(interval)
+    }, [getStandings])
 
     useEffect(() => {
         if (!props.onCheckpointPassed || !raceData.selectedMap.checkpoints || raceData.selectedMap.checkpoints.length === 0) {
@@ -110,11 +112,10 @@ function RaceStatus(props: Props) {
         // If any checkpoints were passed, find the most recent one
         if (newlyPassedCheckpoints.length > 0) {
             // The most recent checkpoint is the one with the highest percentage among the newly passed ones
-            const mostRecentCheckpoint = newlyPassedCheckpoints.reduce((prev, current) => 
+            const mostRecentCheckpoint = newlyPassedCheckpoints.reduce((prev, current) =>
                 (prev.percentage > current.percentage) ? prev : current
             );
             props.onCheckpointPassed(mostRecentCheckpoint);
-            setLastCheckpointPassed(mostRecentCheckpoint);
         }
 
         // Update the last known progress for the next check
@@ -122,56 +123,12 @@ function RaceStatus(props: Props) {
 
     }, [scores.currentPoints, scores.totalPoints, raceData.selectedMap.checkpoints, props.onCheckpointPassed]);
 
-
-    const updateRacingStats = (newScore: number, ghostKey?: number) => {
-        if (racingTeamStats.length == 0) return
-        
-        const newStats = [...racingTeamStats]
-
-        let indexToUpdate = -1
-
-        // Only ghost teams have a ghost index
-        if (ghostKey != undefined) {
-            indexToUpdate = newStats.findIndex(x => x.ghostKey == ghostKey)   // find element representing ghost which had a change in score
-        }
-        else {
-            indexToUpdate = newStats.findIndex(x => !x.isGhost)   // only one team is not a ghost (playing team)
-        }
-
-        if (indexToUpdate != -1) {
-            newStats[indexToUpdate].score = newScore
-        }
-        setRacingTeamStats(curr => [...newStats])
-    }
-
-    const getRacePosition = (ghostKey?: number) => {
-        let positionIndex = -1
-
-        if (ghostKey != undefined) {
-            positionIndex = sortedRacingTeamStats.findIndex(x => x.ghostKey == ghostKey)   // using the ghost's index to find position in the race
-        }
-        else {
-            positionIndex = sortedRacingTeamStats.findIndex(x => !x.isGhost)   // playing team is the only non-ghost in the array
-        }
-
-        return positionIndex
-    }
-
-    const getRacePositionText = (ghostKey?: number) => {
-        const positionIndex = getRacePosition(ghostKey)
-        if (positionIndex != -1) return formatRacePositionText(positionIndex + 1)
-        else return ""
-    }
-
-    const getNumberOfRaceLapsCompleted = (totalPoints: number, currentPoints: number) => {
-        return Math.floor(currentPoints / totalPoints)
-    }
-
     return(
         <div>
-            <MainVehicle 
-                racePosition={mainVehiclePosition}
-                progressPercent={progressPercent}
+            <MainVehicle
+                racePosition={standings.mainPosition}
+                lapsCompleted={standings.mainLapsCompleted}
+                scoreAt={mainScoreAt}
                 path={racePath.svgPath}
                 isOnMinimap={props.keepClosed}
             ></MainVehicle>
@@ -180,7 +137,8 @@ function RaceStatus(props: Props) {
                     data-testid={"ghosts"}
                     path={racePath.svgPath}
                     keepClosed={props.keepClosed}
-                    onGhostScoreUpdate={(newScore, ghostKey) => updateRacingStats(newScore, ghostKey)}
+                    standings={standings}
+                    scoreAt={ghostScoreAt}
                 />
             </TimeContext.Provider>
         </div>

@@ -6,6 +6,7 @@ import { Ghost } from "../../SharedUtils"
 
 interface Props {
     ghost: Ghost,
+    racePosition: number,   // index of the ghost in the race ranking
     showTeamName: boolean
 }
 
@@ -28,8 +29,8 @@ function GhostText(props: Props) {
     }, [props.showTeamName])
 
     useEffect(() => {
-        setRacePositionText(curr => getRacePositionText(props.ghost.racePosition))
-    }, [props.ghost.racePosition])
+        setRacePositionText(curr => getRacePositionText(props.racePosition))
+    }, [props.racePosition])
 
     useEffect(() => {
         transRef.start()

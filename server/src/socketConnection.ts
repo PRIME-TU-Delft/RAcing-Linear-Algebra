@@ -457,6 +457,7 @@ module.exports = {
                     const user = game.users.get(socket.data.userId)
                     if (user != undefined) {
                         user.recordAttemptTime()
+                        game.recordWrongAttempt(socket.data.userId)
                     }
                 } catch (error) {
                     console.error(error)
@@ -733,22 +734,17 @@ module.exports = {
              */
             socket.on("getLecturerStatistics", () => {
                 const lobbyId = socketToLobbyId.get(socket.id)!
-                const game = getGame(lobbyId)
-                const stats = game.calculateStatistics()
+                let game: Game
+                try {
+                    game = getGame(lobbyId)
+                } catch (error) {
+                    console.error(error)
+                    // Always answer, so the statistics screen does not wait forever
+                    socket.emit("statistics", JSON.stringify([]))
+                    return
+                }
 
-                stats.sort((a, b) => {
-                    // First, sort by incorrectly answered in descending order
-                    if (b.incorrectlyAnswered !== a.incorrectlyAnswered) {
-                        return b.incorrectlyAnswered - a.incorrectlyAnswered;
-                    }
-                    
-                    // If incorrectly answered are the same, sort by accuracy in ascending order
-                    const accuracyA = a.correctlyAnswered / (a.correctlyAnswered + a.incorrectlyAnswered);
-                    const accuracyB = b.correctlyAnswered / (b.correctlyAnswered + b.incorrectlyAnswered);
-                    return accuracyA - accuracyB;
-                });
-
-                socket.emit("statistics", JSON.stringify(stats))
+                socket.emit("statistics", JSON.stringify(game.calculateStatistics()))
 
                 //If this was the last round display end game button for lecturer
                 //And let the users go back to homescreen whenever they want

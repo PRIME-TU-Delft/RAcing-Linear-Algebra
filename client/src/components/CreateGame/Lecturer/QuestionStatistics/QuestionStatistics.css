@@ -33,15 +33,6 @@
     padding-left: 30%;
 }
 
-.stats-item-value {
-    margin-left: 0.5rem;
-}
-
-.stats-item {
-    width: 20%;
-    border-left: #003082 solid 3px;
-}
-
 .accuracy {
     font-size: 22px;
     padding-bottom: 5px;
@@ -102,15 +93,272 @@
     background-color: #004BA0;
   }
 
-  .question-statistics-item {
-    width: 80%;
-    margin-left: auto;
-    margin-right: auto;
-    margin-bottom: 1rem;
-  }
+/* ---------- Statistics review layout ---------- */
 
-  .exercise-name {
-    margin-left: 1rem;
-    width: 40%;
+.question-statistics-page {
+    padding: 0 2rem 3rem;
+}
+
+.statistics-layout {
+    display: flex;
+    align-items: flex-start;
+    gap: 1.5rem;
     text-align: left;
-  }
+}
+
+/* Overview (sticky, stays visible while scrolling through the exercises) */
+.statistics-overview {
+    position: sticky;
+    top: 1rem;
+    flex: 0 0 420px;
+    max-height: calc(100vh - 2rem);
+    display: flex;
+    flex-direction: column;
+    background-color: white;
+    border: 1px solid #d5dbe5;
+    border-radius: 8px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+    overflow: hidden;
+}
+
+.overview-header {
+    padding: 0.75rem 1rem;
+    background-color: #003082;
+    color: white;
+    font-weight: 600;
+    font-size: 1.1rem;
+}
+
+.overview-list {
+    overflow-y: auto;
+}
+
+.overview-row {
+    display: grid;
+    grid-template-columns: 1.6rem 1fr 4.5rem 3.2rem 3.2rem 1.2rem;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.55rem 1rem;
+    border-bottom: 1px solid #eceff4;
+    border-left: 4px solid transparent;
+    cursor: pointer;
+    font-size: 0.95rem;
+    transition: background-color 0.15s;
+}
+
+.overview-row.overview-columns {
+    cursor: default;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: #6b7280;
+    background-color: #f5f7fa;
+    padding-top: 0.4rem;
+    padding-bottom: 0.4rem;
+}
+
+.overview-row:hover {
+    background-color: #eef3fb;
+}
+
+.overview-row.overview-columns:hover {
+    background-color: #f5f7fa;
+}
+
+.overview-row.active {
+    border-left-color: #0063D3;
+    background-color: #e3ecfa;
+}
+
+.overview-row.reviewed {
+    background-color: #5f6670;
+    color: #e8eaed;
+}
+
+.overview-row.reviewed:hover,
+.overview-row.reviewed.active {
+    background-color: #4d535c;
+}
+
+.overview-index {
+    color: #6b7280;
+    font-size: 0.85rem;
+}
+
+.overview-row.reviewed .overview-index {
+    color: #c3c7cd;
+}
+
+.overview-difficulty {
+    font-size: 0.9rem;
+}
+
+.overview-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.overview-accuracy,
+.overview-wrong {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Single-digit counts under a wider title: centre both so they line up */
+.overview-wrong {
+    text-align: center;
+}
+
+.overview-check {
+    text-align: right;
+    font-weight: 700;
+}
+
+/* Accuracy colouring */
+.accuracy-high { color: #1b7f3b; }
+.accuracy-medium { color: #b26a00; }
+.accuracy-low { color: #c62828; }
+
+.overview-row.reviewed .accuracy-high,
+.overview-row.reviewed .accuracy-medium,
+.overview-row.reviewed .accuracy-low,
+.exercise-card.reviewed .exercise-card-header .accuracy-high,
+.exercise-card.reviewed .exercise-card-header .accuracy-medium,
+.exercise-card.reviewed .exercise-card-header .accuracy-low {
+    color: inherit;
+}
+
+/* Exercise cards: every exercise shown inline, one below the other */
+.statistics-exercises {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+}
+
+.exercise-card {
+    background-color: white;
+    border: 1px solid #d5dbe5;
+    border-radius: 8px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+    overflow: hidden;
+    scroll-margin-top: 1rem;
+}
+
+.exercise-card-header {
+    display: flex;
+    align-items: center;
+    gap: 1.5rem;
+    padding: 0.9rem 1.25rem;
+    transition: background-color 0.2s, color 0.2s;
+}
+
+.exercise-card-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 1.25rem;
+    font-weight: 500;
+}
+
+.exercise-card-index {
+    color: #6b7280;
+    margin-right: 0.5rem;
+}
+
+.exercise-card-stats {
+    display: flex;
+    gap: 1.5rem;
+}
+
+.exercise-card-stat {
+    display: flex;
+    flex-direction: column;
+    padding-left: 0.75rem;
+    border-left: 3px solid #003082;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.stat-label {
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: #6b7280;
+}
+
+.review-button {
+    flex: 0 0 auto;
+    min-width: 9.5rem;
+    padding: 0.5rem 1rem;
+    border: 2px solid #0063D3;
+    border-radius: 6px;
+    background-color: white;
+    color: #0063D3;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s, color 0.15s;
+}
+
+.review-button:hover {
+    background-color: #0063D3;
+    color: white;
+}
+
+.review-button.reviewed {
+    border-color: white;
+    background-color: transparent;
+    color: white;
+}
+
+.review-button.reviewed:hover {
+    background-color: rgba(255, 255, 255, 0.15);
+}
+
+/* Reviewed: darken the header row so it is clear the exercise has been looked at */
+.exercise-card.reviewed .exercise-card-header {
+    background-color: #5f6670;
+    color: #f1f3f5;
+}
+
+.exercise-card.reviewed .exercise-card-index,
+.exercise-card.reviewed .stat-label {
+    color: #c3c7cd;
+}
+
+.exercise-card.reviewed .exercise-card-stat {
+    border-left-color: #c3c7cd;
+}
+
+/* About half the screen per exercise, so the next one is already in view */
+.exercise-card-frame {
+    border-top: 1px solid #e3e7ee;
+    height: 50vh;
+    min-height: 360px;
+}
+
+.exercise-card-frame iframe {
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+
+@media (max-width: 1100px) {
+    .statistics-layout {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .statistics-overview {
+        position: static;
+        flex-basis: auto;
+        max-height: 40vh;
+    }
+
+    .exercise-card-header {
+        flex-wrap: wrap;
+    }
+}

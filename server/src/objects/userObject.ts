@@ -6,6 +6,7 @@ import { IExerciseWithPopulatedVariants } from "../controllers/topicVariantsDBCo
 export class User {
     questions: Map<IExerciseWithPopulatedVariants, { attempts: number; correct: number }> //A map containing all the statistics per question per user correct is 0 for incorrectly and 1 for correctly answered
     currentQuestion: IExerciseWithPopulatedVariants //The question this user is currently on
+    currentQuestionResolved: boolean // Whether the current question was solved or failed, after which no more statistics are recorded for it
     attempts: number //The amount of attempts on the current question
     score: number //The score of the player
     isOnMandatory: boolean //A check to see if the player is done with the mandatory questions
@@ -23,6 +24,7 @@ export class User {
      */
     constructor() {
         this.questions = new Map()
+        this.currentQuestionResolved = true
         this.attempts = 3
         this.score = 0
         this.isOnMandatory = true
@@ -172,6 +174,8 @@ export class User {
 
     resetUser() {
         this.questions = new Map()
+        // Events for the previous round's question that are still in flight must not count towards the next round
+        this.currentQuestionResolved = true
         this.attempts = 3
         this.score = 0
         this.isOnMandatory = true

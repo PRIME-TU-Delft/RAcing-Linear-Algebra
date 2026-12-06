@@ -84,6 +84,7 @@ export function endRound(lobbyId: number): boolean {
     game.timeScores = []
     game.correct = 0
     game.incorrect = 0
+    game.questionStatistics = new Map()
     return game.currentTopicIndex < game.topics.length
 }
 
