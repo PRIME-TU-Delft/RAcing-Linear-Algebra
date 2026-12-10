@@ -19,7 +19,6 @@ interface Props {
     numOfAttempts: number   
     beingEdited: boolean
     closeNotEditing: boolean
-    parentSaveChanges: boolean
     onFinishEditingExercise: (exerciseData: Exercise) => void
     onDiscardEditingExercise: (deleteExercise: boolean) => void
     onExerciseAlreadyExists: (exerciseId: number) => void
@@ -56,12 +55,6 @@ function ExerciseElement(props: Props) {
     }, [props._id, props.name, props.exerciseId, props.difficulty, props.url, props.numOfAttempts])
 
     useEffect(() => {
-        if (props.parentSaveChanges && beingEdited) {
-            saveExerciseHandler()
-        }
-    }, [props.parentSaveChanges])
-
-    useEffect(() => {
         setBeingEdited(props.beingEdited);
     }, [props.beingEdited])
 
@@ -79,7 +72,7 @@ function ExerciseElement(props: Props) {
                 }
             })
         } else {
-            const exerciseData = newExerciseData
+            const exerciseData = { ...newExerciseData }
             if (exerciseData.name == "") {
                 exerciseData.name = "Exercise " + exerciseData.exerciseId.toString()
             }
@@ -101,7 +94,7 @@ function ExerciseElement(props: Props) {
     }
 
     const urlChangeHandler = (newUrl: string, newGraspleId: number) => {
-        setNewExerciseData({ ...newExerciseData, url: newUrl, exerciseId: newGraspleId })
+        setNewExerciseData(curr => ({ ...curr, url: newUrl, exerciseId: newGraspleId }))
     }
 
     useEffect(() => {
@@ -121,7 +114,7 @@ function ExerciseElement(props: Props) {
     }, [props.beingEdited, props.closeNotEditing])
 
     const nameInputChangeHandler = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-        setNewExerciseData({ ...newExerciseData, name: e.target.value })
+        setNewExerciseData(curr => ({ ...curr, name: e.target.value }))
     }
 
     const getVariantCountBackgroundColor = () => {
@@ -229,7 +222,7 @@ function ExerciseElement(props: Props) {
                                 <div className="d-flex row justify-content-start align-items-center" style={{ width: "100%", marginLeft: "0.5rem" }}>
                                     <Switch
                                         checked={newExerciseData.isMandatory}
-                                        onChange={(e) => setNewExerciseData({ ...newExerciseData, isMandatory: e.target.checked })}
+                                        onChange={(e) => setNewExerciseData(curr => ({ ...curr, isMandatory: e.target.checked }))}
                                         inputProps={{ 'aria-label': 'controlled' }}
                                     />
                                 </div>
@@ -257,7 +250,7 @@ function ExerciseElement(props: Props) {
                                         variant="outlined"
                                         size="small"
                                         defaultValue={newExerciseData.difficulty == "" ? "Easy" : newExerciseData.difficulty}
-                                        onChange={(e) => setNewExerciseData({ ...newExerciseData, difficulty: e.target.value === "" ? "Easy" : e.target.value })}
+                                        onChange={(e) => setNewExerciseData(curr => ({ ...curr, difficulty: e.target.value === "" ? "Easy" : e.target.value }))}
                                         sx={{ height: "1rem", fontSize: "13px", width: "80%" }}
                                         className="d-flex justify-content-center"
                                         SelectProps={{

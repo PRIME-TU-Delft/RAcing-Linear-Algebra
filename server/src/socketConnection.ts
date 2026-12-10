@@ -24,7 +24,8 @@ import { createHash } from 'crypto';
 import { User } from "./objects/userObject"
 import { getInterpolatedGhostTeams, getRaceInformation, getRaceTrackEndScore, getRandomVariant, getTeamScoreData } from "./utils/socketUtils"
 import { generateFakeScores, GeneratorOptions } from "./utils/defaultScoresGenerator"
-import { getAllTopicData, getSelectedITopicsWithVariants, IExerciseWithPopulatedVariants, updateTopic } from "./controllers/topicVariantsDBController"
+import { getAllTopicData, getSelectedITopicsWithVariants, IExerciseWithPopulatedVariants } from "./controllers/topicVariantsDBController"
+import { saveTopicWithExercises, TopicSaveExercise, TopicSaveResponse } from "./controllers/topicSaveController"
 import { saveExerciseStat } from "./controllers/exerciseStatDBController"
 import mongoose, { Mongoose } from "mongoose"
 import { getAllSubjects } from "./controllers/subjectDBController"
@@ -1004,53 +1005,28 @@ module.exports = {
                 }
             })
 
-            /**`
+            /**
              * Updates the topic with the given topic id, or if it does not exist, creates a new one
              * Notably, this function updates the mandatory status of each exercise associated with the topic
+             * If the client passes an acknowledgement callback, the result ({ ok, topic } or { ok: false, error })
+             * is returned through it, so the client only treats the topic as saved once the server confirms it.
              */
             socket.on("updateTopic", async (
-                topicId: string,  
-                name: string, 
-                exercises: {
-                    exerciseId: number, 
-                    updateData: { url: string, difficulty: string, numOfAttempts: number, name: string },
-                    isMandatory: boolean,
-                    variants: { _id: string, exerciseId: number, url: string }[]
-                }[], 
+                topicId: string,
+                name: string,
+                exercises: TopicSaveExercise[],
                 studyIds: string[],
-                subjectId: string) => {
+                subjectId: string,
+                callback?: (response: TopicSaveResponse) => void) => {
                     try {
-                        const updatedExercises = await Promise.all(exercises.map(async exercise => {
-                            const updatedExercise = await updateExercise(exercise.exerciseId, exercise.updateData)
-                            
-                            if (!updatedExercise) {
-                                throw new Error(`Failed to update or create exercise with ID ${exercise.exerciseId}`);
-                            }
-
-                            for (const variant of exercise.variants) {
-                                console.log(variant)
-                                if (variant._id === "") {
-                                    await addVariant(updatedExercise._id, {
-                                        exerciseId: variant.exerciseId,
-                                        url: variant.url,
-                                        difficulty: exercise.updateData.difficulty,
-                                        numOfAttempts: exercise.updateData.numOfAttempts,
-                                        name: `Variant of #${exercise.exerciseId}`
-                                    });
-                                }
-                            }
-
-                            return {
-                                _id: updatedExercise?._id,
-                                isMandatory: exercise.isMandatory
-                            }
-                        }))
-
-                        
-                        const updatedTopic = await updateTopic(topicId, name, updatedExercises, studyIds, subjectId);
-                        socket.emit("updated-topic", updatedTopic);
+                        const updatedTopic = await saveTopicWithExercises(topicId, name, exercises, studyIds, subjectId)
+                        if (typeof callback === "function") callback({ ok: true, topic: updatedTopic })
+                        else socket.emit("updated-topic", updatedTopic)
                     } catch (error) {
-                        socket.emit("error", { message: error.message });
+                        const message = error instanceof Error ? error.message : String(error)
+                        console.error(`Error saving topic "${name}" (${topicId}):`, error)
+                        if (typeof callback === "function") callback({ ok: false, error: message })
+                        else socket.emit("error", { message })
                     }
             })
 

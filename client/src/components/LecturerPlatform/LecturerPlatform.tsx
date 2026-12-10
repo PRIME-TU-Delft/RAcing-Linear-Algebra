@@ -17,13 +17,12 @@ import { DefaultTeamsData, TopicDataContext } from "../../contexts/TopicDataCont
 import { ExistingExercisesContext } from "./ExistingExercisesContext"
 import socket from "../../socket"
 import Pagination from '@mui/material/Pagination'
-import { Store } from "react-notifications-component"
 import Instructions from "./Instructions/Instructions"
 
 interface Props {
     loggedIn: boolean,
     onUpdateExercise: (exerciseData: Exercise) => void
-    onUpdateTopic: (topicData: Topic) => void
+    onUpdateTopic: (topicData: Topic) => Promise<Topic>
     onAddDefaultTeamsForTopic: (topicId: string, fakeTeamsToAddCount: number, avgTimePerQuestion: number) => void
     onDeleteDefaultTeamsForTopic: (topicId: string) => void
     onDeleteVariant: (original_id: string, variantExerciseid: number) => void
@@ -66,8 +65,11 @@ function LecturerPlatform(props: Props) {
 
     const navigate = useNavigate()
 
+    const isUnsavedNewTopic = (topic: Topic) => topic._id.startsWith("new-topic")
+
     useEffect(() => {
-        setTopics([...topicData.allTopics])
+        // Keep topics that are still being created, otherwise any update from the server would wipe them
+        setTopics(curr => [...curr.filter(isUnsavedNewTopic), ...topicData.allTopics])
     }, [topicData.allTopics])
 
     useEffect(() => {
@@ -80,8 +82,13 @@ function LecturerPlatform(props: Props) {
         }
     }, [props.loggedIn, navigate])
 
-    const updateTopicHandler = (topicData: Topic, topicId: string) => {
-        props.onUpdateTopic(topicData)
+    const updateTopicHandler = async (topicData: Topic, topicId: string): Promise<Topic> => {
+        const savedTopic = await props.onUpdateTopic(topicData)
+        // The saved topic now comes from the server, so drop the temporary entry it was created from
+        if (topicId.startsWith("new-topic")) {
+            setTopics(curr => curr.filter(topic => topic._id !== topicId))
+        }
+        return savedTopic
     }
 
     function discardNewTopicHandler(topicId: string): void {
@@ -122,50 +129,6 @@ function LecturerPlatform(props: Props) {
 
     const handleChange = (event: React.SyntheticEvent, newValue: string) => {
         setActiveTab(newValue)
-    }
-
-    const addExerciseToTopic = (topicId: string, exercise: Exercise) => {
-        const newTopics = topics.map((topic) => {
-            if (topic._id === topicId) {
-                const exerciseExists = topic.exercises.some(ex => ex.exerciseId === exercise.exerciseId)
-                if (!exerciseExists) {
-                    return { ...topic, exercises: [exercise, ...topic.exercises] }
-                }
-            }
-            return topic
-        })
-        setTopics(curr => [...newTopics])
-    }
-
-    const linkExerciseHandler = (topicId: string, exerciseGraspleId: number) => {
-        const exercise = exercises.find(exercise => exercise.exerciseId === exerciseGraspleId)
-        const alreadyContainsExercise = topics.find(topic => topic._id === topicId)?.exercises.some(ex => ex.exerciseId === exerciseGraspleId)
-        if (exercise && !alreadyContainsExercise) {
-            addExerciseToTopic(topicId, exercise)
-            Store.addNotification({
-                title: "Success",
-                message: `Linked exercise #${exercise.exerciseId} to the topic`,
-                type: "success",
-                insert: "top",
-                container: "top-right",
-                dismiss: {
-                    duration: 5000,
-                    onScreen: true
-                }
-            })
-        } else if (alreadyContainsExercise) {
-            Store.addNotification({
-                title: "Warning",
-                message: "The topic already contains this exercise",
-                type: "warning",
-                insert: "top",
-                container: "top-right",
-                dismiss: {
-                    duration: 5000,
-                    onScreen: true
-                }
-            })                
-        }
     }
 
     const handleExercisePageChange = (event: React.ChangeEvent<unknown>, value: number) => {
@@ -248,7 +211,6 @@ function LecturerPlatform(props: Props) {
                                     onUpdateTopic={(topicData: Topic) => updateTopicHandler(topicData, topic._id)}
                                     discardNewTopic={() => discardNewTopicHandler(topic._id)}
                                     availableGraspleIds={exerciseGraspleIds}
-                                    onLinkExercise={(graspleId: number) => linkExerciseHandler(topic._id, graspleId)}
                                     defaultTeamsData={topicData.defaultTeams.filter((data: DefaultTeamsData) => data.topicId === topic._id)[0]}
                                     onAddDefaultTeams={(fakeTeamsToAddCount: number, avgTimePerQuestion: number) => props.onAddDefaultTeamsForTopic(topic._id, fakeTeamsToAddCount, avgTimePerQuestion)}
                                     onDeleteDefaultTeams={() => props.onDeleteDefaultTeamsForTopic(topic._id)}
@@ -298,7 +260,6 @@ function LecturerPlatform(props: Props) {
                                     numOfAttempts={exercise.numOfAttempts} 
                                     beingEdited={false} 
                                     closeNotEditing={false} 
-                                    parentSaveChanges={false}
                                     onFinishEditingExercise={(exerciseData: Exercise) => updateExerciseHandler(exerciseData)}
                                     onDiscardEditingExercise={(deleteExercise: boolean) => discardNewExerciseHandler(exercise.exerciseId, deleteExercise)}
                                     onExerciseAlreadyExists={() => {}}

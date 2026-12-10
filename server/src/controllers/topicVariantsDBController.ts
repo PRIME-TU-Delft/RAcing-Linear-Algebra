@@ -251,15 +251,12 @@ export async function updateTopic(
             throw new Error('Error creating or updating topic');
         }
 
-        const newExercisesWithVariants = await getAllExercisesFromTopic(updatedTopic._id.toString());
-        const studies = await getAllStudiesFromTopic(updatedTopic._id.toString());
-
-        return {
-            _id: updatedTopic._id.toString(),
-            name: updatedTopic.name,
-            exercises: newExercisesWithVariants,
-            studies
-        };
+        // Return the topic in the same shape as getAllTopicData (including its subject)
+        const [savedTopic] = await getTopicsWithVariants({ _id: updatedTopic._id });
+        if (!savedTopic) {
+            throw new Error('Saved topic could not be retrieved');
+        }
+        return savedTopic;
     } catch (error) {
         console.error("Error updating topic with variants:", error);
         throw error;

@@ -1,5 +1,5 @@
 import { TextField } from "@mui/material";
-import React, { useContext, useEffect, useState } from "react";
+import React, { useContext, useEffect, useRef, useState } from "react";
 import { ClipLoader } from "react-spinners";
 import { ExistingExercisesContext } from "../../ExistingExercisesContext";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -22,6 +22,14 @@ function ExerciseURLInput(props: Props) {
     const [checked, setChecked] = useState(false);
 
     const existingExerciseIds = useContext(ExistingExercisesContext);
+
+    // The parent passes new callback/array instances on every render. Depending on those in the effects below
+    // made them run after every render, and since they update the parent, the two re-rendered each other forever.
+    const onURLValueChangeRef = useRef(props.onURLValueChange);
+    onURLValueChangeRef.current = props.onURLValueChange;
+    const onExerciseAlreadyExistsRef = useRef(props.onExerciseAlreadyExists);
+    onExerciseAlreadyExistsRef.current = props.onExerciseAlreadyExists;
+    const currentTopicExerciseIdsKey = props.currentTopicExerciseIds.join(",");
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         setLoading(true);
@@ -65,9 +73,9 @@ function ExerciseURLInput(props: Props) {
 
     useEffect(() => {
         if (checked && graspleId !== -1 && !loading) {
-            props.onURLValueChange(urlValue, graspleId);
+            onURLValueChangeRef.current(urlValue, graspleId);
         }
-    }, [checked, graspleId, props, urlValue, loading]);
+    }, [checked, graspleId, urlValue, loading]);
 
     useEffect(() => {
         setUrlValue(props.url);
@@ -88,7 +96,7 @@ function ExerciseURLInput(props: Props) {
             setChecked(true);
         } else if (correctDomain && correctId) {
             setChecked(false);
-            props.onExerciseAlreadyExists(graspleId);
+            onExerciseAlreadyExistsRef.current(graspleId);
             setUrlValue("");
         } else {
             setChecked(false);
@@ -97,7 +105,7 @@ function ExerciseURLInput(props: Props) {
         setTimeout(() => {
             setLoading(false);
         }, 500);
-    }, [urlValue, graspleId, props, existingExerciseIds]);
+    }, [urlValue, graspleId, props.url, currentTopicExerciseIdsKey, existingExerciseIds]);
 
     return (
         <div className="d-flex row justify-content-start align-items-center" style={{ width: "100%", marginLeft: "0.5rem" }}>

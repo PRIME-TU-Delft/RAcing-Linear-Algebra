@@ -10,8 +10,8 @@ import { TopicDataContext } from "../../../../contexts/TopicDataContext";
 
 interface Props {
     studies: Study[],
+    // Called whenever the selection changes, so the parent always has the current draft when saving
     onStudiesSelected: (studies: Study[]) => void
-    saveChanges: boolean
 }
 
 function StudyEdit(props: Props) {
@@ -76,9 +76,8 @@ function StudyEdit(props: Props) {
     }
 
     useEffect(() => {
-        if (props.saveChanges)
-            props.onStudiesSelected(selectedStudies)
-    }, [props.saveChanges])
+        props.onStudiesSelected(selectedStudies)
+    }, [selectedStudies])
 
     return (
         <div>

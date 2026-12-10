@@ -40,6 +40,9 @@ import { ChoosingDifficultyContext } from "./contexts/ChoosingDifficultyContext"
 import { StudiesContext } from "./contexts/StudiesContext"
 import { PlayerPlacementContext } from "./contexts/PlayerPlacementContext"
 
+// Saving a large topic creates every exercise on the server, so allow it some time
+const TOPIC_SAVE_TIMEOUT_MS = 30000
+
 function App() {
     const [lobbyId, setLobbyId] = useState(0)
     const [isPlayer, setIsPlayer] = useState(true)
@@ -238,7 +241,11 @@ function App() {
         socket.emit("deleteExerciseVariant", _id, variant_exercise_id)
     }
 
-    const updateTopicHandler = (topicData: Topic) => {
+    /**
+     * Sends the topic to the server and resolves with the stored topic only once the server confirms it was saved.
+     * Rejects (with a message that can be shown to the lecturer) if saving failed or the server did not respond.
+     */
+    const updateTopicHandler = (topicData: Topic): Promise<Topic> => {
         const exerciseData = topicData.exercises.map(exercise => ({
             exerciseId: exercise.exerciseId,
             updateData: {url: exercise.url, difficulty: exercise.difficulty, numOfAttempts: exercise.numOfAttempts, name: exercise.name},
@@ -247,57 +254,49 @@ function App() {
         }))
         const studyIds = topicData.studies.map(study => study._id)
 
-        socket.emit("updateTopic", topicData._id, topicData.name, exerciseData, studyIds, topicData.subject? topicData.subject._id : null)
+        return new Promise((resolve, reject) => {
+            socket.timeout(TOPIC_SAVE_TIMEOUT_MS).emit(
+                "updateTopic",
+                topicData._id,
+                topicData.name,
+                exerciseData,
+                studyIds,
+                topicData.subject ? topicData.subject._id : null,
+                (err: Error | null, response?: { ok: boolean, topic?: Topic, error?: string }) => {
+                    if (err) {
+                        reject(new Error("The server did not respond in time, so the topic may not have been saved."))
+                    } else if (!response || !response.ok || !response.topic) {
+                        reject(new Error(response?.error ?? "The server could not save the topic."))
+                    } else {
+                        onGetUpdatedTopic(response.topic)
+                        resolve(response.topic)
+                    }
+                }
+            )
+        })
     }
 
+    // Functional state updates, so these handlers are correct even though they are registered only once
     function onGetUpdatedExercise(updatedExercise: Exercise) {
-        const updatedExercises = allExercises.map(exercise => {
-            if (exercise.exerciseId === updatedExercise.exerciseId) {
-                return updatedExercise
-            }
-            return exercise
-        })
+        setAllExercises(curr => curr.some(exercise => exercise.exerciseId === updatedExercise.exerciseId)
+            ? curr.map(exercise => exercise.exerciseId === updatedExercise.exerciseId ? updatedExercise : exercise)
+            : [...curr, updatedExercise])
 
-        if (allExercises.some(exercise => exercise.exerciseId === updatedExercise.exerciseId)) {
-            setAllExercises([...updatedExercises])
-        } else {
-            setAllExercises([...allExercises, updatedExercise])
-        }
-
-        const updatedTopicsWithExercise = allTopics.map(topic => {
-            if (topic.exercises.some(exercise => exercise.exerciseId === updatedExercise.exerciseId)) {
-                const updatedExercises = topic.exercises.map(exercise => {
-                    if (exercise.exerciseId === updatedExercise.exerciseId) {
-                        return {...updatedExercise, isMandatory: exercise.isMandatory}
-                    }
-                    return exercise
-                })
-                return { ...topic, exercises: updatedExercises }
-            }
-            return topic
-        })
-
-        setAllTopics([...updatedTopicsWithExercise])
+        setAllTopics(curr => curr.map(topic => {
+            if (!topic.exercises.some(exercise => exercise.exerciseId === updatedExercise.exerciseId)) return topic
+            const updatedExercises = topic.exercises.map(exercise => exercise.exerciseId === updatedExercise.exerciseId
+                ? {...updatedExercise, isMandatory: exercise.isMandatory}
+                : exercise)
+            return { ...topic, exercises: updatedExercises }
+        }))
     }
 
     function onGetUpdatedTopic(updatedTopic: Topic) {
-        const updatedTopics = allTopics.map(topic => {
-            if (topic._id === updatedTopic._id) {
-                return updatedTopic
-            }
-            return topic
-        })
-        if (allTopics.some(topic => topic._id === updatedTopic._id)) {
-            setAllTopics([...updatedTopics])
-        } else {
-            setAllTopics([...allTopics, updatedTopic])
-        }
+        // A newly created topic is put first, where the lecturer was editing it
+        setAllTopics(curr => curr.some(topic => topic._id === updatedTopic._id)
+            ? curr.map(topic => topic._id === updatedTopic._id ? updatedTopic : topic)
+            : [updatedTopic, ...curr])
     }
-
-    useEffect(() => {
-        socket.on("updated-exercise", onGetUpdatedExercise)
-        socket.on("updated-topic", onGetUpdatedTopic)
-    }, [allExercises, allTopics])
 
     useEffect(() => {
         function onGhostTeamsReceived(data: ServerGhost[]) {

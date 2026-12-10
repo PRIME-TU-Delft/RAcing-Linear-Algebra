@@ -11,7 +11,6 @@ import { Exercise, ExerciseVariant, Study, Topic, Subject } from "../SharedUtils
 import socket from "../../../socket"
 import { DefaultTeamsData, TopicDataContext } from "../../../contexts/TopicDataContext"
 import { DragDropContext, Draggable, Droppable, DropResult } from "react-beautiful-dnd"
-import { ExistingExercisesContext } from "../ExistingExercisesContext"
 import ExerciseURLInput from "../ExerciseElement/ExerciseURLInput/ExerciseURLInput"
 import { getVariantNumberColor } from "../FunctionUtils"
 
@@ -21,12 +20,8 @@ interface ExerciseListElement {
     incompleteExercise: boolean
 }
 
-interface TopicChangesState {
-    name: boolean,
-    studies: boolean,
-    exercises: boolean,
-    subject: boolean
-}
+type TopicSection = "name" | "studies" | "subject" | "exercises"
+const ALL_SECTIONS: TopicSection[] = ["name", "studies", "subject", "exercises"]
 
 interface Props {
     _id: string,
@@ -35,10 +30,10 @@ interface Props {
     exercises: Exercise[],
     subject?: Subject,
     allSubjects: Subject[],
-    onUpdateTopic: (topicData: Topic) => void,
+    // Resolves once the server has confirmed the topic was saved, rejects if saving failed
+    onUpdateTopic: (topicData: Topic) => Promise<unknown>,
     discardNewTopic: () => void,
     availableGraspleIds: number[]
-    onLinkExercise: (graspleId: number) => void,
     defaultTeamsData: DefaultTeamsData
     onAddDefaultTeams: (teamsToAddCount: number, avgTimePerQuestion: number) => void
     onDeleteDefaultTeams: () => void
@@ -62,21 +57,12 @@ function TopicElement(props: Props) {
     const [isManageVariantsDialogOpen, setIsManageVariantsDialogOpen] = useState(false)
     const [selectedVariantExerciseIndex, setSelectedVariantExerciseIndex] = useState<number | null>(null)
 
-    const existingExerciseIds = useContext(ExistingExercisesContext);
-    
-    const [saveChanges, setSaveChanges] = useState<TopicChangesState>({
-        name: false,
-        studies: false,
-        exercises: false,
-        subject: false
-    })
+    const topicDataContext = useContext(TopicDataContext)
 
-    const [unsavedChanges, setUnsavedChanges] = useState<TopicChangesState>({
-        name: true,
-        studies: true,
-        exercises: true,
-        subject: true
-    })
+    // Changes that were applied locally but are not (yet) confirmed as saved by the server
+    const [dirty, setDirty] = useState<boolean>(false)
+    const [saving, setSaving] = useState<boolean>(false)
+    const savingRef = useRef<boolean>(false)
 
     const [newTopicData, setNewTopicData] = useState<Topic>({
         _id: "",
@@ -87,14 +73,13 @@ function TopicElement(props: Props) {
     })
 
     const [studies, setStudies] = useState<Study[]>([])
+    const [draftStudies, setDraftStudies] = useState<Study[]>([])
 
     const [isLinkDialogOpen, setIsLinkDialogOpen] = useState(false)
     const [isExistingExerciseDialogOpen, setIsExistingExerciseDialogOpen] = useState(false)
     const [existingExerciseGraspleId, setExistingExerciseGraspleId] = useState<number>(-1)
     const [searchInput, setSearchInput] = useState("")
     const [matchingExercises, setMatchingExercises] = useState<number[]>([])
-    const [saveTopicChanges, setSaveTopicChanges] = useState<boolean>(false)
-    const [unsavedTopicChanges, setUnsavedTopicChanges] = useState<boolean>(false)
     const notificationFlags = useRef<{ [key: string]: boolean }>({});
 
     const [isBatchDialogOpen, setIsBatchDialogOpen] = useState<boolean>(false);
@@ -144,6 +129,9 @@ function TopicElement(props: Props) {
             case "exercises":
                 message = "The topic must have at least one exercise";
                 break;
+            case "exercise-editing":
+                message = "Save or discard the exercise you are editing first";
+                break;
             default:
                 return;
         }
@@ -168,7 +156,11 @@ function TopicElement(props: Props) {
 
     const createBatchExercisesHandler = () => {
         const lines = batchText.split('\n').map(line => line.trim()).filter(line => line.length > 0)
-        let newExercisesBatch: ExerciseListElement[] = []
+        const usedIds = new Set(exercises.map(exercise => exercise.exercise.exerciseId))
+        const newExercisesBatch: ExerciseListElement[] = []
+        let linkedCount = 0
+        let skippedCount = 0
+
         lines.forEach(line => {
             let extractedUrl = line
             if (line.includes("<iframe")) {
@@ -177,62 +169,109 @@ function TopicElement(props: Props) {
                     extractedUrl = srcMatch[1]
                 }
             }
-            if (!extractedUrl.includes("embed.grasple.com/exercises")) return
-      
-            const idMatch = extractedUrl.match(/id=(\d+)$/)
-            let exerciseId = 0
-            if (idMatch && idMatch[1]) {
-                exerciseId = parseInt(idMatch[1], 10)
-            }
 
-            if (existingExerciseIds
-                        .includes(exerciseId) 
-                && !exercises
-                        .map(exercise => exercise.exercise.exerciseId)
-                        .includes(exerciseId)
-                && !newExercisesBatch
-                        .map(exercise => exercise.exercise.exerciseId)
-                        .includes(exerciseId)
-            ) {
-                // In this case, we just link the existing exercise without asking to prevent overhead of notifications
-                handleExerciseSelect(exerciseId)
-            } else if (
-                exercises
-                        .map(exercise => exercise.exercise.exerciseId)
-                        .includes(exerciseId)
-                || newExercisesBatch
-                        .map(exercise => exercise.exercise.exerciseId)
-                        .includes(exerciseId)
-            ) {
-                // already in the topic, skip it
-                console.log("Exercise already exists in the topic, skipping it")
+            const idMatch = extractedUrl.match(/id=(\d+)$/)
+            if (!extractedUrl.includes("embed.grasple.com/exercises") || !idMatch) {
+                skippedCount++
+                return
+            }
+            const exerciseId = parseInt(idMatch[1], 10)
+
+            // Already in the topic (or earlier in this batch)
+            if (usedIds.has(exerciseId)) {
+                skippedCount++
+                return
+            }
+            usedIds.add(exerciseId)
+
+            // The exercise already exists in the system: link it instead of creating a new one
+            const existingExercise = topicDataContext.allExercises.find(exercise => exercise.exerciseId === exerciseId)
+            if (existingExercise) {
+                newExercisesBatch.push({ exercise: { ...existingExercise, isMandatory: false }, incompleteExercise: false })
+                linkedCount++
                 return
             }
 
-            const newExercise: Exercise = {
-                _id: "",
-                name: "Exercise " + exerciseId.toString(),
-                exerciseId: exerciseId,
-                difficulty: batchDifficulty,
-                url: extractedUrl,
-                numOfAttempts: 1,
-                isMandatory: false
-            }
-            newExercisesBatch.push({ exercise: newExercise, incompleteExercise: false });
+            newExercisesBatch.push({
+                exercise: {
+                    _id: "",
+                    name: "Exercise " + exerciseId.toString(),
+                    exerciseId: exerciseId,
+                    difficulty: batchDifficulty,
+                    url: extractedUrl,
+                    numOfAttempts: 1,
+                    isMandatory: false
+                },
+                incompleteExercise: false
+            })
         })
+
         if (newExercisesBatch.length > 0) {
             setExercises(curr => [...newExercisesBatch, ...curr])
         }
+
+        let message = `Added ${newExercisesBatch.length} exercise(s)`
+        if (linkedCount > 0) message += ` (${linkedCount} already existed and were linked)`
+        if (skippedCount > 0) message += `. Skipped ${skippedCount} line(s) that were invalid or already in the topic`
+        Store.addNotification({
+            title: skippedCount > 0 ? "Warning" : "Success",
+            message: message + ". Remember to save the topic.",
+            type: skippedCount > 0 ? "warning" : "success",
+            insert: "top",
+            container: "top-right",
+            dismiss: { duration: 8000, onScreen: true }
+        })
+
         setIsBatchDialogOpen(false)
         setBatchText("")
     }
-    
-    const anyUnsavedChanges = () => {
-        return unsavedChanges.name || unsavedChanges.studies || unsavedChanges.exercises
-    }
+
+    const hasOpenSections = editName || changingStudies || changingSubject || exercisesMode !== ""
+    const hasUnsavedChanges = hasOpenSections || dirty
 
     const studiesChangedHandler = (newStudies: Study[]) => {
-        setStudies(curr => [...newStudies])
+        setDraftStudies(curr => [...newStudies])
+    }
+
+    const showErrorNotification = (message: string) => {
+        Store.addNotification({
+            title: "Error",
+            message: message,
+            type: "danger",
+            insert: "top",
+            container: "top-right",
+            dismiss: {
+                duration: 0,
+                click: true,
+                showIcon: true
+            }
+        })
+    }
+
+    /**
+     * Adds an exercise that already exists in the system to this topic's (unsaved) exercise list.
+     * This is done locally, so exercises that were added but not saved yet are kept.
+     */
+    const linkExistingExercise = (graspleId: number) => {
+        const exercise = topicDataContext.allExercises.find(ex => ex.exerciseId === graspleId)
+        if (!exercise) return
+
+        if (exercises.some(ex => ex.exercise.exerciseId === graspleId)) {
+            Store.addNotification({
+                title: "Warning",
+                message: "The topic already contains this exercise",
+                type: "warning",
+                insert: "top",
+                container: "top-right",
+                dismiss: { duration: 5000, onScreen: true }
+            })
+            return
+        }
+
+        setExercises(curr => curr.some(ex => ex.exercise.exerciseId === graspleId)
+            ? curr
+            : [{ exercise: { ...exercise, isMandatory: false }, incompleteExercise: false }, ...curr])
+        showSuccessNotification(`Linked exercise #${graspleId} to the topic`)
     }
 
     const showSuccessNotification = (message: string) => {
@@ -417,10 +456,6 @@ function TopicElement(props: Props) {
         setExercises(curr => [...curr.filter((exercise, index) => exercise.incompleteExercise === false)])
     }
 
-    function saveNameHandler(event: React.MouseEvent<HTMLButtonElement, MouseEvent>): void {
-        setSaveChanges(curr => ({...curr, name: true}))
-    }
-
     const handleSearchInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const value = e.target.value
         setSearchInput(value)
@@ -431,14 +466,14 @@ function TopicElement(props: Props) {
     }
 
     const handleExerciseSelect = (selectedExerciseGraspleId: number) => {
-        props.onLinkExercise(selectedExerciseGraspleId)
+        linkExistingExercise(selectedExerciseGraspleId)
         setIsLinkDialogOpen(false)
     }
 
     const addExistingExerciseHandler = () => {
         setEditingExerciseIndex(-1)
         setExercises(curr => [...curr.filter((exercise, index) => exercise.incompleteExercise === false)])
-        props.onLinkExercise(existingExerciseGraspleId)
+        linkExistingExercise(existingExerciseGraspleId)
         setIsExistingExerciseDialogOpen(false)
     }
 
@@ -508,6 +543,8 @@ function TopicElement(props: Props) {
     }, [props.studies])
     
     useEffect(() => {
+        // Never overwrite exercises the lecturer is still editing or that have not been saved yet
+        if (exercisesMode !== "" || dirty) return
         if (props.exercises) {
             setNewTopicData(prevData => ({
                 ...prevData,
@@ -539,127 +576,115 @@ function TopicElement(props: Props) {
         }
     }, [props.subject])
 
-    useEffect(() => {
-        let somethingChanged = false
+    const isSectionOpen = (section: TopicSection): boolean => {
+        switch (section) {
+            case "name": return editName
+            case "studies": return changingStudies
+            case "subject": return changingSubject
+            case "exercises": return exercisesMode !== ""
+        }
+    }
 
-        if (saveChanges.name) {
-            if (newName == "") {
-                showUnsavedChangesWarningNotification("name")
-            } else {
-                setNewTopicData(curr => ({...curr, name: newName}))
-                setEditName(curr => false)
-                setSaveChanges(curr => ({...curr, name: false}))
+    /**
+     * Applies the edits of the given sections (those that are open) to the topic data and closes their editors.
+     * Returns the resulting topic data, or null if an edit is invalid (a warning is shown and nothing changes).
+     */
+    const commitSections = (sections: TopicSection[]): Topic | null => {
+        const openSections = sections.filter(isSectionOpen)
+
+        if (openSections.includes("name") && newName.trim() === "") {
+            showUnsavedChangesWarningNotification("name")
+            return null
+        }
+        if (openSections.includes("studies") && draftStudies.length === 0) {
+            showUnsavedChangesWarningNotification("studies")
+            return null
+        }
+        if (openSections.includes("exercises")) {
+            if (editingExerciseIndex > -1 || exercises.some(exercise => exercise.incompleteExercise)) {
+                showUnsavedChangesWarningNotification("exercise-editing")
+                return null
             }
-            somethingChanged = true
-        } 
-        
-        if (saveChanges.studies) {
-            if (studies.length == 0) {
-                showUnsavedChangesWarningNotification("studies")
-            } else {
-                setNewTopicData(curr => ({...curr, studies: studies}))
-                setChangingStudies(curr => false)
-            }
-            somethingChanged = true
-        } 
-        
-        if (saveChanges.exercises) {
-            if (exercises.length == 0) {
+            if (exercises.length === 0) {
                 showUnsavedChangesWarningNotification("exercises")
-            } else {
-                const finalSortedExercises = sortExercises()
-                setNewTopicData(curr => ({...curr, exercises: finalSortedExercises.map(exercise => exercise.exercise)}))
-                setExercisesMode(curr => "")
-                setEditingExerciseIndex(curr => -1)
+                return null
             }
-            somethingChanged = true
         }
 
-        if (saveChanges.subject) {
-            setNewTopicData(curr => ({...curr, subject: selectedSubject}))
-            setChangingSubject(curr => false)
-            somethingChanged = true
+        const updatedTopic: Topic = { ...newTopicData }
+        if (openSections.includes("name")) {
+            updatedTopic.name = newName
+            setEditName(false)
+        }
+        if (openSections.includes("studies")) {
+            updatedTopic.studies = [...draftStudies]
+            setStudies([...draftStudies])
+            setChangingStudies(false)
+        }
+        if (openSections.includes("subject")) {
+            updatedTopic.subject = selectedSubject
+            setChangingSubject(false)
+        }
+        if (openSections.includes("exercises")) {
+            updatedTopic.exercises = sortExercises().map(exercise => exercise.exercise)
+            setExercisesMode("")
+            setEditingExerciseIndex(-1)
         }
 
-        if (somethingChanged) {
-            setUnsavedTopicChanges(curr => true)
+        setNewTopicData(updatedTopic)
+        return updatedTopic
+    }
+
+    const sendTopic = async (topic: Topic) => {
+        savingRef.current = true
+        setSaving(true)
+        setDirty(false)
+        try {
+            await props.onUpdateTopic(topic)
+            showSuccessNotification(`The topic "${topic.name}" was saved`)
+        } catch (error) {
+            // Keep the changes marked as unsaved so the lecturer sees it and can retry
+            setDirty(true)
+            const reason = error instanceof Error ? error.message : String(error)
+            showErrorNotification(`Saving the topic failed: ${reason} Your changes are still shown here; press Save to try again.`)
+        } finally {
+            savingRef.current = false
+            setSaving(false)
+        }
+    }
+
+    /**
+     * Saves the given sections. The topic is sent to the server straight away, unless other sections
+     * are still being edited: then it is sent once those are saved as well.
+     */
+    function saveSectionsHandler(sections: TopicSection[]): void {
+        if (savingRef.current) return
+
+        const updatedTopic = commitSections(sections)
+        if (updatedTopic === null) return
+
+        if (ALL_SECTIONS.some(section => !sections.includes(section) && isSectionOpen(section))) {
+            setDirty(true)
+            return
         }
 
-        if (unsavedTopicChanges && !saveChanges.name && !saveChanges.studies && !saveChanges.exercises && !saveChanges.subject) {
-            setSaveTopicChanges(curr => true)
-        }
-    }, [saveChanges, unsavedTopicChanges])
-
-    useEffect(() => {
-        setChangingStudies(curr => false)
-    }, [studies])
-
-    useEffect(() => {
-        setUnsavedChanges(curr => ({...curr, name: false}))
-    }, [newTopicData.name])
-
-    useEffect(() => {
-        setUnsavedChanges(curr => ({...curr, studies: false}))
-        setSaveChanges(curr => ({...curr, studies: false}))
-    }, [newTopicData.studies])
-
-    useEffect(() => {
-        setUnsavedChanges(curr => ({...curr, exercises: false}))
-        setSaveChanges(curr => ({...curr, exercises: false}))
-    }, [newTopicData.exercises])
-
-    useEffect(() => {
-        console.log("Subject changed:", newTopicData)
-        setUnsavedChanges(curr => ({...curr, subject: false}))
-        setSaveChanges(curr => ({...curr, subject: false}))
-    }, [newTopicData.subject])
-
-    useEffect(() => {
-        const unsavedChangesState: TopicChangesState = {
-            name: false,
-            studies: false,
-            exercises: false,
-            subject: false
+        if (updatedTopic.name.trim() === "" || updatedTopic.studies.length === 0 || updatedTopic.exercises.length === 0) {
+            setDirty(true)
+            showUnsavedChangesWarningNotification(
+                updatedTopic.name.trim() === "" ? "name" : updatedTopic.studies.length === 0 ? "studies" : "exercises"
+            )
+            return
         }
 
-        if (editName) {
-            unsavedChangesState.name = true
-        }
-        if (changingStudies) {
-            unsavedChangesState.studies = true
-        }
-        if (exercisesMode != "") {
-            unsavedChangesState.exercises = true
-        }
-        if (changingSubject) {
-            unsavedChangesState.subject = true
-        }
-
-        setUnsavedChanges(unsavedChangesState)
-    }, [editName, changingStudies, exercisesMode, changingSubject])
-
-    useEffect(() => {
-        if (!unsavedChanges.name && !unsavedChanges.studies && !unsavedChanges.exercises && !unsavedChanges.subject && saveTopicChanges) {
-            props.onUpdateTopic(newTopicData)
-            setSaveTopicChanges(curr => false)
-            setUnsavedTopicChanges(curr => false)
-        }
-    }, [unsavedChanges, saveTopicChanges])
+        sendTopic(updatedTopic)
+    }
 
     function discardExerciseChangesHandler(): void {
         if (exercises.length != 0) {
             setExercisesMode("")
-            setSaveChanges(curr => ({...curr, exercises: false}))
+            setEditingExerciseIndex(-1)
             setExercises(curr => [...newTopicData.exercises.map(exercise => ({exercise, incompleteExercise: false}))])
         }
-    }
-
-    function saveExercisesHandler(): void {
-        setSaveChanges(curr => ({...curr, exercises: true}))
-    }
-
-    function saveTopicChangesHandler(): void {
-        setSaveChanges(curr => ({name: true, studies: true, exercises: true, subject: true}))
     }
     
     const someDefaultTeamsExist = props.defaultTeamsData != undefined && props.defaultTeamsData.fakeTeamsCount > 0
@@ -669,7 +694,7 @@ function TopicElement(props: Props) {
         <div className="topic-element">
             <Accordion 
                 sx={{ backgroundColor: '#f5f5f5' }}
-                expanded={anyUnsavedChanges() || manuallyExpanded}
+                expanded={hasUnsavedChanges || saving || manuallyExpanded}
                 onChange={(event: React.SyntheticEvent, expanded: boolean) => setManuallyExpanded(curr => expanded)}
                 >
                 <AccordionSummary
@@ -723,8 +748,13 @@ function TopicElement(props: Props) {
                 </AccordionDetails>
                 {editName && (
                     <AccordionActions>
-                        <Button size="small" onClick={() => {if (newName != "") setEditName(false)}}>Discard</Button>
-                        <Button size="small" onClick={saveNameHandler} variant="contained">Save</Button>
+                        <Button size="small" onClick={() => {
+                            if (newTopicData.name != "") {
+                                setNewName(newTopicData.name)
+                                setEditName(false)
+                            }
+                        }}>Discard</Button>
+                        <Button size="small" onClick={() => saveSectionsHandler(["name"])} variant="contained" disabled={saving}>Save</Button>
                     </AccordionActions>
                 )}
                 <Divider/>
@@ -778,7 +808,7 @@ function TopicElement(props: Props) {
                             setSelectedSubject(newTopicData.subject)
                             setChangingSubject(false)
                         }}>Discard</Button>
-                        <Button size="small" onClick={() => setSaveChanges(curr => ({...curr, subject: true}))} variant="contained">Save</Button>
+                        <Button size="small" onClick={() => saveSectionsHandler(["subject"])} variant="contained" disabled={saving}>Save</Button>
                     </AccordionActions>
                 )}
                 <Divider/>
@@ -804,13 +834,13 @@ function TopicElement(props: Props) {
                                 <Tooltip id="study-tooltip" place="top" style={{zIndex: "9999"}}/>
                             </div>
                         ) : (
-                            <StudyEdit studies={studies} onStudiesSelected={studiesChangedHandler} saveChanges={saveChanges.studies}></StudyEdit>
+                            <StudyEdit studies={studies} onStudiesSelected={studiesChangedHandler}></StudyEdit>
                         )}
                     </div>
                 </AccordionDetails>
                 {changingStudies && (<AccordionActions>
                     <Button size="small" onClick={() => {if (studies.length != 0) setChangingStudies(false)}}>Discard</Button>
-                    <Button size="small" onClick={() => setSaveChanges(curr => ({...curr, studies: true}))} variant="contained">Save</Button>
+                    <Button size="small" onClick={() => saveSectionsHandler(["studies"])} variant="contained" disabled={saving}>Save</Button>
                 </AccordionActions>)}
 
                 <Divider/>
@@ -957,7 +987,6 @@ function TopicElement(props: Props) {
                                             numOfAttempts={exerciseElement.exercise.numOfAttempts}
                                             beingEdited={editingExerciseIndex == exercises.findIndex(e => e.exercise.exerciseId === exerciseElement.exercise.exerciseId)}
                                             closeNotEditing={editingExerciseIndex > -1}
-                                            parentSaveChanges={saveChanges.exercises}
                                             onFinishEditingExercise={(exerciseData: Exercise) => exerciseFinishEditingHandler(exerciseData)}
                                             onDiscardEditingExercise={() => discardEditingExerciseHandler()}
                                             onExerciseAlreadyExists={(exerciseId: number) => exerciseAlreadyExistsHandler(exerciseId)}
@@ -1014,8 +1043,7 @@ function TopicElement(props: Props) {
                                                                             numOfAttempts={exerciseElement.exercise.numOfAttempts}
                                                                             beingEdited={editingExerciseIndex == exercises.findIndex(e => e.exercise.exerciseId === exerciseElement.exercise.exerciseId)}
                                                                             closeNotEditing={editingExerciseIndex > -1}
-                                                                            parentSaveChanges={saveChanges.exercises}
-                                                                            onFinishEditingExercise={(exerciseData: Exercise) => exerciseFinishEditingHandler(exerciseData)}
+                                                                                                            onFinishEditingExercise={(exerciseData: Exercise) => exerciseFinishEditingHandler(exerciseData)}
                                                                             onDiscardEditingExercise={() => discardEditingExerciseHandler()}
                                                                             onExerciseAlreadyExists={(exerciseId: number) => exerciseAlreadyExistsHandler(exerciseId)}
                                                                             isIndependentElement={false}
@@ -1049,7 +1077,6 @@ function TopicElement(props: Props) {
                                             numOfAttempts={exerciseElement.exercise.numOfAttempts}
                                             beingEdited={editingExerciseIndex == exercises.findIndex(e => e.exercise.exerciseId === exerciseElement.exercise.exerciseId)}
                                             closeNotEditing={editingExerciseIndex > -1}
-                                            parentSaveChanges={saveChanges.exercises}
                                             onFinishEditingExercise={(exerciseData: Exercise) => exerciseFinishEditingHandler(exerciseData)}
                                             onDiscardEditingExercise={() => discardEditingExerciseHandler()}
                                             onExerciseAlreadyExists={(exerciseId: number) => exerciseAlreadyExistsHandler(exerciseId)}
@@ -1083,7 +1110,7 @@ function TopicElement(props: Props) {
                 </AccordionDetails>
                 {exercisesMode != "" && (<AccordionActions>
                     <Button size="small" onClick={() => discardExerciseChangesHandler()}>Discard</Button>
-                    <Button size="small" onClick={() => saveExercisesHandler()} variant="contained">Save</Button>
+                    <Button size="small" onClick={() => saveSectionsHandler(["exercises"])} variant="contained" disabled={saving}>Save</Button>
                 </AccordionActions>)}
             </Accordion>
             <Dialog open={openDialog} onClose={cancelDeleteExercise}>
@@ -1321,11 +1348,14 @@ function TopicElement(props: Props) {
             </Dialog>
 
             <Snackbar
-                open={anyUnsavedChanges()}
+                open={hasUnsavedChanges || saving}
                 anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-                message="You have unsaved changes."
+                message={saving ? "Saving..."
+                    : hasOpenSections ? "You have unsaved changes."
+                    : dirty ? "Your changes have not been saved yet."
+                    : "Saved"}
                 action={
-                    <Button color="primary" size="medium" onClick={saveTopicChangesHandler}>
+                    <Button color="primary" size="medium" onClick={() => saveSectionsHandler(ALL_SECTIONS)} disabled={saving}>
                         Save
                     </Button>
                 }
